@@ -1,0 +1,100 @@
+----------------------------------------------- 2026-12-14T19:27:10.214573+05:30
+UDP message sent [515] bytes:
+
+INVITE sip:1001@127.0.0.1:5070 SIP/2.0
+Via: SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bK-5275-1-0
+From: 9876543210 <sip:9876543210@127.0.0.1:5060>;tag=5275SIPpTag001
+To: 1001 <sip:1001@127.0.0.1:5070>
+Call-ID: 1-5275@127.0.0.1
+CSeq: 1 INVITE
+Contact: sip:9876543210@127.0.0.1:5060
+Max-Forwards: 70
+Subject: Performance Test
+Content-Type: application/sdp
+Content-Length:   129
+
+v=0
+o=user1 53655765 2353687637 IN IP4 127.0.0.1
+s=-
+c=IN IP4 127.0.0.1
+t=0 0
+m=audio 6000 RTP/AVP 0
+a=rtpmap:0 PCMU/8000
+
+----------------------------------------------- 2026-12-14T19:27:10.214972+05:30
+UDP message received [311] bytes:
+
+SIP/2.0 180 Ringing
+Via: SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bK-5275-1-0
+From: 9876543210 <sip:9876543210@127.0.0.1:5060>;tag=5275SIPpTag001
+To: 1001 <sip:1001@127.0.0.1:5070>;tag=5263SIPpTag011
+Call-ID: 1-5275@127.0.0.1
+CSeq: 1 INVITE
+Contact: <sip:127.0.1.1:5070;transport=UDP>
+Content-Length: 0
+
+
+----------------------------------------------- 2026-12-14T19:27:10.216460+05:30
+UDP message received [470] bytes:
+
+SIP/2.0 200 OK
+Via: SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bK-5275-1-0
+From: 9876543210 <sip:9876543210@127.0.0.1:5060>;tag=5275SIPpTag001
+To: 1001 <sip:1001@127.0.0.1:5070>;tag=5263SIPpTag011
+Call-ID: 1-5275@127.0.0.1
+CSeq: 1 INVITE
+Contact: <sip:127.0.1.1:5070;transport=UDP>
+Content-Type: application/sdp
+Content-Length:   129
+
+v=0
+o=user1 53655765 2353687637 IN IP4 127.0.1.1
+s=-
+c=IN IP4 127.0.1.1
+t=0 0
+m=audio 6000 RTP/AVP 0
+a=rtpmap:0 PCMU/8000
+
+----------------------------------------------- 2026-12-14T19:27:10.216595+05:30
+UDP message sent [364] bytes:
+
+ACK sip:1001@127.0.0.1:5070 SIP/2.0
+Via: SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bK-5275-1-5
+From: 9876543210 <sip:9876543210@127.0.0.1:5060>;tag=5275SIPpTag001
+To: 1001 <sip:1001@127.0.0.1:5070>;tag=5263SIPpTag011
+Call-ID: 1-5275@127.0.0.1
+CSeq: 1 ACK
+Contact: sip:9876543210@127.0.0.1:5060
+Max-Forwards: 70
+Subject: Performance Test
+Content-Length: 0
+
+
+----------------------------------------------- 2026-12-14T19:27:14.223016+05:30
+UDP message sent [364] bytes:
+
+BYE sip:1001@127.0.0.1:5070 SIP/2.0
+Via: SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bK-5275-1-7
+From: 9876543210 <sip:9876543210@127.0.0.1:5060>;tag=5275SIPpTag001
+To: 1001 <sip:1001@127.0.0.1:5070>;tag=5263SIPpTag011
+Call-ID: 1-5275@127.0.0.1
+CSeq: 2 BYE
+Contact: sip:9876543210@127.0.0.1:5060
+Max-Forwards: 70
+Subject: Performance Test
+Content-Length: 0
+
+
+----------------------------------------------- 2026-12-14T19:27:14.224040+05:30
+UDP message received [303] bytes:
+
+SIP/2.0 200 OK
+Via: SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bK-5275-1-7
+From: 9876543210 <sip:9876543210@127.0.0.1:5060>;tag=5275SIPpTag001
+To: 1001 <sip:1001@127.0.0.1:5070>;tag=5263SIPpTag011
+Call-ID: 1-5275@127.0.0.1
+CSeq: 2 BYE
+Contact: <sip:127.0.1.1:5070;transport=UDP>
+Content-Length: 0
+
+
