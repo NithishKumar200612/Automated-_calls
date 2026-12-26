@@ -1,33 +1,33 @@
 # Automated-_calls
 
-Automated customer-care IVR greeting system built with **SIPp / Linphone**, a two-tier **Asterisk (PJSIP + AGI)** setup, and **Python (`gTTS` + `ffmpeg`)**.
+Reproducible customer-care IVR greeting system built with **Linphone / SIPp**, two **Asterisk (PJSIP + AGI)** servers, and **Python (`gTTS` + `ffmpeg`)**.
+
+When a customer dials extension `1001`, the **Carrier Asterisk** (simulating a telecom provider) routes the call to the **IVR Asterisk**, which triggers a Python AGI script to look up the caller's phone number in `users.csv` and play a personalized WAV greeting over RTP before hanging up.
 
 ## Architecture
 
 ```text
-Customer (SIPp / Linphone)
+VM 1: Caller (<CALLER_IP>)             [Linphone AppImage or caller-sim/ SIPp]
   │  SIP INVITE (To: 1001, From: <caller_number>, PCMU/ulaw, UDP :5060)
   ▼
-Carrier Asterisk (100.96.0.4)        [carrier_asterisk/]
+VM 2: Carrier Asterisk (<CARRIER_IP>)  [carrier_asterisk/]
   │  Routes 1001 over SIP trunk to IVR Asterisk
   ▼
-IVR Asterisk (100.96.0.3)            [ivr_asterisk/]
+VM 3: IVR Asterisk (<IVR_IP>)          [ivr_asterisk/ + agi_module/ + greeting_module/]
   │  Runs AGI(/var/lib/asterisk/agi-bin/caller_lookup.py)
   ▼
-Python AGI + Greeting Module         [agi_module/ + greeting_module/]
-  │  Looks up caller in users.csv -> returns extensionless WAV path
-  ▼
-IVR Asterisk -> Customer
-     Answers, streams 8 kHz mono greeting WAV (ulaw RTP), and hangs up
+IVR Asterisk -> Caller
+     Answers, plays 8 kHz mono WAV greeting (ulaw RTP), waits 10 s, and hangs up
 ```
 
 ## Repository Structure
 
-- `caller-sim/` — SIPp 3.7.7 call-simulation scenarios (`call_csv.xml`, `callers.csv`, `call_9*.xml`, `call_hello.xml`, `call_1001.xml`) and local loopback test logs (`*_screen.log`, `*_messages.log`)
-- `carrier_asterisk/` — Carrier Asterisk configuration (`pjsip.conf`, `extensions.conf`) simulating a telecom provider that accepts SIPp/Linphone calls and forwards `1001` to the IVR Asterisk
-- `ivr_asterisk/` — IVR Asterisk configuration (`pjsip.conf`, `extensions.conf`) receiving calls for `1001` under `[internal]` and invoking the AGI script
-- `agi_module/` — Asterisk AGI script (`caller_lookup.py`) and reference config snippets (`pjsip_test.conf`, `extensions_snippet.conf`)
-- `greeting_module/` — Customer directory (`users.csv`), phone-number lookup (`lookup.py`), TTS generator (`tts.py`, `greet.py`, `pregenerate.py`, `requirements.txt`), and pre-generated WAV files (`greetings/*.wav`)
+- `scripts/` — One-shot Ubuntu setup scripts (`setup_ivr.sh`, `setup_carrier.sh`, `setup_caller.sh`)
+- `carrier_asterisk/` — Carrier Asterisk #1 config templates (`pjsip.conf`, `extensions.conf`)
+- `ivr_asterisk/` — IVR Asterisk #2 config templates (`pjsip.conf`, `extensions.conf`)
+- `agi_module/` — Asterisk AGI lookup/playback script (`caller_lookup.py`)
+- `greeting_module/` — Customer CSV (`users.csv`), phone lookup (`lookup.py`), TTS generator (`tts.py`, `greet.py`, `pregenerate.py`, `requirements.txt`), and pre-generated 8 kHz mono 16-bit PCM WAV files (`greetings/*.wav`)
+- `caller-sim/` — SIPp XML call scenarios (`call_csv.xml`, `callers.csv`, `call_9*.xml`, `call_hello.xml`, `call_1001.xml`) and local loopback logs
 
 ## Test Caller Mapping
 
@@ -38,117 +38,137 @@ IVR Asterisk -> Customer
 | `9000000001` | Sandy | `"Hello Sandy"` | `greetings/9000000001.wav` |
 | `9111111111` (or any unlisted number) | Unknown | `"Hello and welcome to customer care"` | `greetings/unknown.wav` |
 
-- Audio format: WAV, 8 kHz, mono, 16-bit signed PCM (`pcm_s16le`).
-- Asterisk `Playback` requires the path **without** the `.wav` extension (handled automatically by `agi_module/caller_lookup.py`).
+---
+
+## Step 1: Prepare the 3 Machines & Note Their IPs
+
+You can run all 3 roles on **one PC using 3 Ubuntu VMs** (recommended: Ubuntu 22.04 or 24.04 Desktop/Server; ~2 GB RAM per VM), or on 3 separate Linux machines.
+
+### Option A: 3 VirtualBox VMs on One Machine (Recommended)
+1. In VirtualBox, attach all 3 VMs to the same reachable network:
+   - **Bridged Adapter** (each VM gets a LAN IP from your router), **or**
+   - **NAT Network** (create one in VirtualBox **File -> Tools -> Network Manager -> NAT Networks** and attach all 3 VMs so they get local IPs and internet access for `apt`).
+2. Boot all 3 VMs, clone this repository on each VM (`git clone <REPO_URL>`), and run `hostname -I` inside each VM to record its IP:
+   - `<CALLER_IP>` — VM 1 (Caller: Linphone + SIPp)
+   - `<CARRIER_IP>` — VM 2 (Carrier Asterisk)
+   - `<IVR_IP>` — VM 3 (IVR Asterisk + AGI + Greeting Module)
+3. Verify connectivity with `ping <TARGET_IP>` between the VMs.
+
+*(Tip: To save RAM on a Windows host, you can run only **2 Ubuntu VMs** for Carrier + IVR and install Linphone directly on Windows.)*
+
+### Option B: Separate Machines over LAN or VPN / Cloudflare WARP
+Connect all 3 machines to the same LAN or VPN/WARP, get each machine's reachable IP (`hostname -I` or VPN interface IP), and use those same 3 values for `<CALLER_IP>`, `<CARRIER_IP>`, and `<IVR_IP>` below.
 
 ---
 
-## Setup Guide
+## Step 2: Set Up VM 3 — IVR Asterisk + AGI + Greeting Module
 
-### 1. Greeting Module (`greeting_module/`)
-Pre-generated `.wav` files are already included in `greeting_module/greetings/`. To test locally or regenerate audio after editing `greeting_module/users.csv` (`phone,name`):
+### Automated Setup (Recommended)
+Run inside the cloned repo on VM 3:
+```bash
+chmod +x scripts/*.sh
+sudo ./scripts/setup_ivr.sh --carrier-ip <CARRIER_IP> --caller-ip <CALLER_IP>
+```
+*(You can also run `sudo ./scripts/setup_ivr.sh` with no flags and enter the IPs interactively.)*
 
+### What It Installs & Configures (Manual Reference)
+1. Installs `asterisk`, `python3`, `python3-venv`, and `ffmpeg`.
+2. Copies `agi_module/caller_lookup.py` and `greeting_module/` to `/var/lib/asterisk/agi-bin/`, sets `chmod 755` on `caller_lookup.py`, and sets ownership to `asterisk:asterisk`.
+3. Replaces `<CARRIER_IP>,<CALLER_IP>` in `ivr_asterisk/pjsip.conf` and copies `ivr_asterisk/pjsip.conf` and `ivr_asterisk/extensions.conf` to `/etc/asterisk/`.
+4. Opens UDP `5060` and `10000:20000` if `ufw` is active, then restarts `asterisk`.
+
+### Optional: Regenerate Greeting WAVs After Editing `users.csv`
+Pre-generated WAV files are already committed in `greeting_module/greetings/`. If you add or edit rows in `greeting_module/users.csv` (`phone,name`):
 ```bash
 cd greeting_module
-sudo apt install ffmpeg python3-venv
 python3 -m venv venv
 . venv/bin/activate
 pip install -r requirements.txt
-
-# Generate/verify all WAV files from users.csv + unknown.wav
 python pregenerate.py
-
-# Test lookup for a single number (prints full .wav path)
-python greet.py 9876543210
 ```
+Then re-run `sudo ./scripts/setup_ivr.sh ...` (or copy the updated `greeting_module/` to `/var/lib/asterisk/agi-bin/`).
 
 ---
 
-### 2. IVR Asterisk & AGI Server (`ivr_asterisk/` + `agi_module/`)
-Run on the IVR Asterisk machine (default trunk IP: `100.96.0.3`):
+## Step 3: Set Up VM 2 — Carrier Asterisk
 
-1. **Install the AGI script and greeting module into Asterisk's AGI directory:**
-   ```bash
-   sudo cp agi_module/caller_lookup.py /var/lib/asterisk/agi-bin/
-   sudo cp -r greeting_module /var/lib/asterisk/agi-bin/greeting_module
-   sudo chmod 755 /var/lib/asterisk/agi-bin/caller_lookup.py
-   sudo chown -R asterisk:asterisk /var/lib/asterisk/agi-bin
-   ```
-
-2. **Install the Asterisk configuration files:**
-   ```bash
-   sudo cp ivr_asterisk/pjsip.conf /etc/asterisk/pjsip.conf
-   sudo cp ivr_asterisk/extensions.conf /etc/asterisk/extensions.conf
-   ```
-   - Update `[1001-by-ip]` `match=` in `/etc/asterisk/pjsip.conf` if your Carrier Asterisk or SIPp IP addresses differ from `100.96.0.1,100.96.0.10,100.96.0.4`.
-   - Replace `CHANGE_THIS_PASSWORD` in `[auth1001]` (and re-add `auth=auth1001` under `[1001]`) if enabling password auth for direct phone registration.
-
-3. **Reload Asterisk and verify:**
-   ```bash
-   sudo asterisk -rx "module reload res_pjsip.so"
-   sudo asterisk -rx "dialplan reload"
-   sudo asterisk -rvvv
-   ```
-   On incoming calls, the console logs `AGI: found <name>` (or `AGI: unknown caller <number>`) and plays the matching greeting file before hanging up.
-
----
-
-### 3. Carrier Asterisk (`carrier_asterisk/`)
-Run on the Carrier Asterisk machine (default IP: `100.96.0.4`):
-
-1. **Install the carrier configuration:**
-   ```bash
-   sudo cp carrier_asterisk/pjsip.conf /etc/asterisk/pjsip.conf
-   sudo cp carrier_asterisk/extensions.conf /etc/asterisk/extensions.conf
-   sudo systemctl restart asterisk
-   ```
-   - Update `external_signaling_address` / `external_media_address` if the Carrier IP is not `100.96.0.4`.
-   - Update `[vikas]` (`contact=`) and `[vikas-ip]` (`match=`) if the IVR Asterisk IP is not `100.96.0.3`, and update `[robin-ip]` (`match=`) if the SIPp client IP is not `100.96.0.1`.
-   - Uses `endpoint_identifier_order=username,ip,anonymous` so Linphone registrations match by phone number while SIPp traffic matches by IP.
-
----
-
-### 4. Testing Calls (`caller-sim/` or Linphone)
-
-#### Option A: SIPp (Ubuntu `sip-tester`)
-Install SIPp and run from inside `caller-sim/` (target `<TARGET_IP>:5060` can be Carrier Asterisk `100.96.0.4` or IVR Asterisk `100.96.0.3`):
-
+### Automated Setup (Recommended)
+Run inside the cloned repo on VM 2:
 ```bash
-sudo apt install sip-tester
-cd caller-sim
+chmod +x scripts/*.sh
+sudo ./scripts/setup_carrier.sh --carrier-ip <CARRIER_IP> --ivr-ip <IVR_IP> --caller-ip <CALLER_IP>
+```
+*(Or run `sudo ./scripts/setup_carrier.sh` to auto-detect `<CARRIER_IP>` and prompt for `<IVR_IP>` and `<CALLER_IP>`.)*
+
+### What It Installs & Configures (Manual Reference)
+1. Installs `asterisk`.
+2. Replaces `<CARRIER_IP>`, `<IVR_IP>`, and `<CALLER_IP>` in `carrier_asterisk/pjsip.conf` and copies `carrier_asterisk/pjsip.conf` and `carrier_asterisk/extensions.conf` to `/etc/asterisk/`.
+3. Opens UDP `5060` and `10000:20000` if `ufw` is active, then restarts `asterisk`.
+4. Registers customer endpoints `9876543210`, `9123456780`, `9000000001`, and `9111111111` (for Linphone, matched by username first via `endpoint_identifier_order=username,ip,anonymous`) plus `[caller-sipp-ip]` (for unregistered SIPp calls from `<CALLER_IP>`).
+
+---
+
+## Step 4: Set Up VM 1 — Caller VM (Linphone + SIPp)
+
+Install SIPp and AppImage support (`libfuse2` / `libfuse2t64`) on VM 1:
+```bash
+chmod +x scripts/*.sh
+sudo ./scripts/setup_caller.sh --carrier-ip <CARRIER_IP>
 ```
 
-- **Run all 4 numbers sequentially (one call at a time, 4 s apart):**
+### Option A: Linphone Softphone (Recommended for Live Audio Testing)
+Linphone is installed via the official AppImage from the web (not `apt`):
+1. Download the Linux **Linphone Desktop AppImage** from `https://www.linphone.org/technical-corner/linphone`.
+2. Make it executable and launch it:
+   ```bash
+   chmod +x Linphone-*.AppImage
+   ./Linphone-*.AppImage
+   ```
+   *(Make sure `sipp` is not running when launching Linphone so UDP port `5060` is free.)*
+3. Click **I already have an account -> Use a SIP account** (Third-party SIP) and enter:
+   - **Username:** `9876543210` *(or `9123456780`, `9000000001`, `9111111111`)*
+   - **SIP Domain:** `<CARRIER_IP>`
+   - **Transport:** `UDP`
+   - **Password:** any text (e.g., `1234` — no password is enforced on the carrier test accounts)
+4. Verify the account status turns **green / Connected**.
+5. Under **Preferences -> Audio -> Codecs**, ensure **`PCMU`** (`ulaw`) is enabled.
+6. Dial **`1001`** (or `sip:1001@<CARRIER_IP>`) and listen for `"Hello Priya"` (or the matching customer/unknown greeting).
+
+### Option B: SIPp Automated Call Simulation
+Run from inside `caller-sim/`:
+- **All 4 numbers sequentially (1 call at a time, 4 s apart):**
   ```bash
-  sipp -sf call_csv.xml -inf callers.csv -s 1001 -l 1 -r 1 -rp 4000 -m 4 -i <LOCAL_IP> <TARGET_IP>:5060
+  cd caller-sim
+  sipp -sf call_csv.xml -inf callers.csv -s 1001 -l 1 -r 1 -rp 4000 -m 4 -i <CALLER_IP> <CARRIER_IP>:5060
   ```
-- **Run a single specific caller number:**
+- **Single caller number at a time (`9876543210`, `9123456780`, `9000000001`, or `9111111111`):**
   ```bash
-  sipp -sf call_9876543210.xml -s 1001 -m 1 -i <LOCAL_IP> <TARGET_IP>:5060
+  sipp -sf call_9876543210.xml -s 1001 -m 1 -i <CALLER_IP> <CARRIER_IP>:5060
   ```
-  *(Available per-caller files: `call_9876543210.xml`, `call_9123456780.xml`, `call_9000000001.xml`, `call_9111111111.xml`.)*
-- **Run authenticated `1001` test (if `auth=auth1001` is enabled):**
+- **Authenticated `1001` direct test (if `auth=auth1001` is enabled on IVR Asterisk):**
   ```bash
-  sipp -sf call_hello.xml -s 1001 -au 1001 -ap <PASSWORD> -m 1 -i <LOCAL_IP> <TARGET_IP>:5060
-  ```
-- **Run baseline local loopback test (against `sipp -sn uas`):**
-  ```bash
-  sipp -sf call_1001.xml -s 1001 -m 1 -i <LOCAL_IP> <TARGET_IP>:5060
+  sipp -sf call_hello.xml -s 1001 -au 1001 -ap <PASSWORD> -m 1 -i <CALLER_IP> <IVR_IP>:5060
   ```
 
-#### Option B: Linphone (live audio test)
-1. Stop `sipp` if it is using UDP port `5060`.
-2. In Linphone, choose **Use a SIP account** and enter:
-   - **Username:** `9876543210` *(or `9123456780`, `9000000001`, `9111111111`)*
-   - **SIP Domain:** `100.96.0.4` *(Carrier Asterisk)*
-   - **Transport:** `UDP`
-   - **Password:** any value *(no password is enforced on the carrier test accounts)*
-3. Ensure **`PCMU`** (`ulaw`) is enabled under **Preferences -> Audio -> Codecs**.
-4. Dial `1001` to hear the personalized greeting played back from the IVR Asterisk.
+---
+
+## Step 5: Verify & Troubleshoot
+
+Open the Asterisk console on both servers (`sudo asterisk -rvvv`) while placing a call to `1001`:
+- **Carrier Asterisk (VM 2)** prints:
+  `Carrier: 9876543210 dialled 1001` -> `Dial("PJSIP/1001@ivr-trunk,30")`
+- **IVR Asterisk (VM 3)** prints:
+  `Incoming call from 9876543210` -> `AGI: found Priya` -> `Playing '/var/lib/asterisk/agi-bin/greeting_module/greetings/9876543210'` (or `AGI: unknown caller 9111111111` -> `unknown`).
+
+### Common Issues
+- **Linphone says `"no AOR"` or fails registration:** Check `sudo asterisk -rx "pjsip show endpoints"` on VM 2. Ensure `endpoint_identifier_order=username,ip,anonymous` is loaded under `[global]` and your Linphone **Username** matches one of `9876543210`, `9123456780`, `9000000001`, or `9111111111`.
+- **Call connects but no audio in Linphone:** Enable `PCMU` in Linphone codecs, verify `ufw` allows UDP `10000:20000` on VM 2 & VM 3, and confirm VM audio output works in Ubuntu Sound Settings.
+- **`403 Forbidden` between Carrier and IVR Asterisk:** Confirm VM 3's `/etc/asterisk/pjsip.conf` has `match=<CARRIER_IP>` under `[1001-by-ip]` and no `auth=auth1001` under `[1001]`.
+- **SIPp aborts with port bind error:** Close Linphone before running `sipp` (or add `-p 5062` to `sipp`).
 
 ---
 
 ## Moving to a Real Phone Number (Production)
-- Replace `carrier_asterisk/` with a real SIP trunk + DID number from a telecom/VoIP provider.
-- Host the IVR Asterisk on a public IP (with UDP `5060` and RTP `10000-20000` open), update `ivr_asterisk/pjsip.conf` to trust the provider's SIP trunk IPs, and match the DID in `ivr_asterisk/extensions.conf`.
-- `greeting_module/lookup.py` already normalizes incoming caller IDs to their last 10 digits, so country-code prefixes (e.g., `+91`) match `users.csv` without code changes.
+- Replace **Carrier Asterisk** (`carrier_asterisk/`) with a real SIP trunk + DID number from a VoIP/telecom provider.
+- Host **IVR Asterisk** on a public IP (UDP `5060` and RTP `10000–20000` open), set `type=identify` in `ivr_asterisk/pjsip.conf` to the provider's SIP trunk IPs, and match the DID number in `ivr_asterisk/extensions.conf`.
+- `greeting_module/lookup.py` normalizes incoming caller IDs to their last 10 digits, so country codes (e.g. `+91`) match `users.csv` automatically.
