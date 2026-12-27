@@ -1,8 +1,9 @@
 #!/var/lib/asterisk/agi-bin/venv/bin/python3
 """Asterisk AGI: greet caller, play welcome prompt, record speech, transcribe with Vosk, and respond."""
+import array
 import os
-import re
 import sys
+import wave
 
 AGI_DIR = "/var/lib/asterisk/agi-bin"
 GREETING_DIR = os.path.join(AGI_DIR, "greeting_module")
@@ -41,10 +42,27 @@ def play_prompt(path_without_ext):
     return agi_command(f"EXEC Playback {path_without_ext}")
 
 
+def wav_stats(path):
+    """Return (size_bytes, duration_sec, peak_amplitude) for a PCM WAV."""
+    if not os.path.isfile(path):
+        return 0, 0.0, 0
+    size = os.path.getsize(path)
+    with wave.open(path, "rb") as wf:
+        frames = wf.getnframes()
+        rate = wf.getframerate() or 8000
+        dur = round(frames / rate, 2)
+        raw = wf.readframes(frames)
+    if not raw or wf.getsampwidth() != 2:
+        return size, dur, 0
+    samples = array.array("h")
+    samples.frombytes(raw)
+    peak = max((abs(s) for s in samples), default=0)
+    return size, dur, peak
+
+
 def main():
     env = read_agi_env()
     caller_id = env.get("agi_callerid", "unknown")
-    unique_id = re.sub(r"[^A-Za-z0-9_.-]", "_", env.get("agi_uniqueid", "call"))
 
     # 1. Personalized greeting from greeting_module
     user = get_user(caller_id)
@@ -66,22 +84,24 @@ def main():
     # 3. Record -> Vosk STT -> Intent -> Response (with retries)
     attempt = 0
     while True:
-        rec_base = f"/tmp/ivr_rec_{unique_id}_{attempt}"
+        rec_base = f"/tmp/ivr_last_{attempt}"
         rec_wav = f"{rec_base}.wav"
-        try:
-            rec_resp = agi_command(f'RECORD FILE {rec_base} wav "#*" 8000 0 BEEP s=2')
-            if "(hangup)" in rec_resp or "result=-1" in rec_resp:
-                break
+        if os.path.exists(rec_wav):
+            os.remove(rec_wav)
 
-            text = transcribe(rec_wav)
-        finally:
-            if os.path.exists(rec_wav):
-                os.remove(rec_wav)
+        rec_resp = agi_command(f'RECORD FILE {rec_base} wav "#*" 10000 0 BEEP s=4')
+        if "(hangup)" in rec_resp or "result=-1" in rec_resp:
+            break
 
+        size, dur, peak = wav_stats(rec_wav)
+        text = transcribe(rec_wav)
         intent = detect_intent(text)
         prompt_id, action = get_response(text, attempt)
         safe_text = text.replace('"', "'")
-        agi_command(f'VERBOSE "AGI: heard \'{safe_text}\' -> intent={intent} play={prompt_id}" 1')
+        agi_command(
+            f'VERBOSE "AGI: rec={rec_wav} size={size}B dur={dur}s peak={peak} '
+            f'({rec_resp}) -> heard \'{safe_text}\' -> intent={intent} play={prompt_id}" 1'
+        )
 
         play_prompt(os.path.join(PROMPTS, prompt_id))
         if action == "end":
@@ -95,3 +115,4 @@ if __name__ == "__main__":
     except Exception as exc:
         msg = str(exc).replace('"', "'")
         agi_command(f'VERBOSE "AGI ERROR: {msg}" 1')
+
