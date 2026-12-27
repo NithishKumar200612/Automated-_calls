@@ -26,3 +26,4 @@ def detect_intent(text):
     }
     best = max(scores, key=scores.get)
     return best if scores[best] > 0 else None
+

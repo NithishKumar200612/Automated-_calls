@@ -71,3 +71,4 @@ def transcribe(wav_path, model_path=None):
             capture_output=True,
         )
         return _read_and_recognize(resampled, model)
+

@@ -73,7 +73,7 @@ mkdir -p "${AGI_BIN}"
 if [[ ! -x "${AGI_BIN}/venv/bin/python3" ]]; then
   python3 -m venv "${AGI_BIN}/venv"
 fi
-"${AGI_BIN}/venv/bin/pip" install --no-cache-dir -q --upgrade pip vosk
+"${AGI_BIN}/venv/bin/pip" install --no-cache-dir -q --upgrade pip vosk gTTS
 
 echo "[3/6] Installing Vosk Indian-English model (${VOSK_MODEL_DIR_NAME})..."
 if [[ ! -d "${AGI_BIN}/vosk-model/am" ]]; then
@@ -88,9 +88,10 @@ fi
 echo "[4/6] Deploying AGI scripts, greeting_module, and response_module..."
 cp "${REPO_ROOT}/agi_module/caller_lookup.py" "${AGI_BIN}/caller_lookup.py"
 cp "${REPO_ROOT}/agi_module/ivr_conversation.py" "${AGI_BIN}/ivr_conversation.py"
-rm -rf "${AGI_BIN}/greeting_module" "${AGI_BIN}/response_module"
+rm -rf "${AGI_BIN}/greeting_module"
 cp -r "${REPO_ROOT}/greeting_module" "${AGI_BIN}/greeting_module"
-cp -r "${REPO_ROOT}/response_module" "${AGI_BIN}/response_module"
+mkdir -p "${AGI_BIN}/response_module"
+cp -r "${REPO_ROOT}/response_module/"* "${AGI_BIN}/response_module/"
 chmod 755 "${AGI_BIN}/caller_lookup.py" "${AGI_BIN}/ivr_conversation.py"
 chown -R asterisk:asterisk "${AGI_BIN}"
 

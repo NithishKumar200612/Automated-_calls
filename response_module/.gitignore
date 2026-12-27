@@ -1,0 +1,4 @@
+__pycache__/
+ivr.db
+stock_orders.csv
+*.mp3

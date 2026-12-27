@@ -1,5 +1,5 @@
 #!/var/lib/asterisk/agi-bin/venv/bin/python3
-"""Asterisk AGI: greet caller, play welcome prompt, record speech, transcribe with Vosk, and respond."""
+"""Asterisk AGI: greet caller, welcome prompt, Vosk STT, multi-turn stock/appointment flow."""
 import array
 import os
 import sys
@@ -14,10 +14,10 @@ PROMPTS = os.path.join(RESPONSE_DIR, "prompts")
 sys.path.insert(0, GREETING_DIR)
 sys.path.insert(0, RESPONSE_DIR)
 
-from intent import detect_intent
 from lookup import get_user, normalize
-from response import get_response
+from response import handle_turn
 from stt import transcribe
+from tts_live import make_dynamic_wav
 
 
 def agi_command(cmd):
@@ -66,13 +66,14 @@ def main():
 
     # 1. Personalized greeting from greeting_module
     user = get_user(caller_id)
+    caller_name = user["name"] if user else "Unknown"
     greeting_audio = os.path.join(GREETINGS, "unknown")
     if user:
         candidate = os.path.join(GREETINGS, normalize(user["phone"]))
         if os.path.exists(candidate + ".wav"):
             greeting_audio = candidate
-        agi_command(f'VERBOSE "AGI: found {user["name"]}" 1')
-        agi_command(f'SET VARIABLE CALLER_NAME "{user["name"]}"')
+        agi_command(f'VERBOSE "AGI: found {caller_name}" 1')
+        agi_command(f'SET VARIABLE CALLER_NAME "{caller_name}"')
     else:
         agi_command(f'VERBOSE "AGI: unknown caller {caller_id}" 1')
 
@@ -81,10 +82,11 @@ def main():
     # 2. Welcome prompt before recording user speech
     play_prompt(os.path.join(PROMPTS, "welcome"))
 
-    # 3. Record -> Vosk STT -> Intent -> Response (with retries)
-    attempt = 0
+    # 3. Record -> Vosk STT -> Multi-turn Response Loop
+    state = {"step": "main_menu", "attempt": 0}
+    turn = 0
     while True:
-        rec_base = f"/tmp/ivr_last_{attempt}"
+        rec_base = f"/tmp/ivr_last_{turn}"
         rec_wav = f"{rec_base}.wav"
         if os.path.exists(rec_wav):
             os.remove(rec_wav)
@@ -95,18 +97,32 @@ def main():
 
         size, dur, peak = wav_stats(rec_wav)
         text = transcribe(rec_wav)
-        intent = detect_intent(text)
-        prompt_id, action = get_response(text, attempt)
+        res = handle_turn(text, caller_id=caller_id, caller_name=caller_name, state=state)
+        state = res.state
+
         safe_text = text.replace('"', "'")
         agi_command(
-            f'VERBOSE "AGI: rec={rec_wav} size={size}B dur={dur}s peak={peak} '
-            f'({rec_resp}) -> heard \'{safe_text}\' -> intent={intent} play={prompt_id}" 1'
+            f'VERBOSE "AGI: turn={turn} size={size}B dur={dur}s peak={peak} '
+            f'heard=\'{safe_text}\' -> next_step={state.get("step")} prompts={res.prompts}" 1'
         )
 
-        play_prompt(os.path.join(PROMPTS, prompt_id))
-        if action == "end":
+        played_tts = False
+        if res.tts_text:
+            dyn_base = f"/tmp/ivr_dyn_{turn}"
+            dyn_wav = f"{dyn_base}.wav"
+            if make_dynamic_wav(res.tts_text, dyn_wav):
+                play_prompt(dyn_base)
+                played_tts = True
+                if os.path.exists(dyn_wav):
+                    os.remove(dyn_wav)
+
+        prompts_to_play = res.prompts if (played_tts or not res.fallback_prompts) else res.fallback_prompts
+        for prompt_id in prompts_to_play:
+            play_prompt(os.path.join(PROMPTS, prompt_id))
+
+        if res.action == "end":
             break
-        attempt += 1
+        turn += 1
 
 
 if __name__ == "__main__":
@@ -115,4 +131,3 @@ if __name__ == "__main__":
     except Exception as exc:
         msg = str(exc).replace('"', "'")
         agi_command(f'VERBOSE "AGI ERROR: {msg}" 1')
-
