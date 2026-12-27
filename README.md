@@ -1,8 +1,8 @@
 # Automated-_calls
 
-Reproducible customer-care IVR greeting system built with **Linphone / SIPp**, two **Asterisk (PJSIP + AGI)** servers, and **Python (`gTTS` + `ffmpeg`)**.
+Reproducible customer-care IVR system built with **Linphone / SIPp**, two **Asterisk (PJSIP + AGI)** servers, **Vosk (Speech-to-Text)**, and **Python (`gTTS` + `ffmpeg`)**.
 
-When a customer dials extension `1001`, the **Carrier Asterisk** (simulating a telecom provider) routes the call to the **IVR Asterisk**, which triggers a Python AGI script to look up the caller's phone number in `users.csv` and play a personalized WAV greeting over RTP before hanging up.
+When a customer dials extension `1001`, the **Carrier Asterisk** routes the call to the **IVR Asterisk**, which runs `ivr_conversation.py`: it plays a personalized caller greeting, plays `welcome.wav`, records the caller's voice, transcribes it offline with **Vosk**, detects the intent (appointment booking or stock purchase), plays the matching prompt (with up to 2 retries on unclear speech), and hangs up.
 
 ## Architecture
 
@@ -13,11 +13,14 @@ VM 1: Caller (<CALLER_IP>)             [Linphone AppImage or caller-sim/ SIPp]
 VM 2: Carrier Asterisk (<CARRIER_IP>)  [carrier_asterisk/]
   │  Routes 1001 over SIP trunk to IVR Asterisk
   ▼
-VM 3: IVR Asterisk (<IVR_IP>)          [ivr_asterisk/ + agi_module/ + greeting_module/]
-  │  Runs AGI(/var/lib/asterisk/agi-bin/caller_lookup.py)
+VM 3: IVR Asterisk (<IVR_IP>)          [ivr_asterisk/ + agi_module/ + greeting_module/ + response_module/]
+  │  Runs AGI(/var/lib/asterisk/agi-bin/ivr_conversation.py)
   ▼
-IVR Asterisk -> Caller
-     Answers, plays 8 kHz mono WAV greeting (ulaw RTP), waits 10 s, and hangs up
+IVR Conversation Flow (inside AGI)
+  ├─ 1. Personalized greeting (greetings/<phone>.wav or unknown.wav)
+  ├─ 2. Welcome prompt (prompts/welcome.wav: "You've reached customer care service, how can I help you?")
+  ├─ 3. Record caller speech (BEEP, stops on #/* or 2 s silence) -> Vosk STT (en-in)
+  └─ 4. Match intent -> play appointment_intro.wav / stock_intro.wav (or retry up to 2x) -> Hangup
 ```
 
 ## Repository Structure
@@ -25,8 +28,9 @@ IVR Asterisk -> Caller
 - `scripts/` — One-shot Ubuntu setup scripts (`setup_ivr.sh`, `setup_carrier.sh`, `setup_caller.sh`)
 - `carrier_asterisk/` — Carrier Asterisk #1 config templates (`pjsip.conf`, `extensions.conf`)
 - `ivr_asterisk/` — IVR Asterisk #2 config templates (`pjsip.conf`, `extensions.conf`)
-- `agi_module/` — Asterisk AGI lookup/playback script (`caller_lookup.py`)
+- `agi_module/` — Asterisk AGI scripts (`ivr_conversation.py` full flow, `caller_lookup.py` greeting-only)
 - `greeting_module/` — Customer CSV (`users.csv`), phone lookup (`lookup.py`), TTS generator (`tts.py`, `greet.py`, `pregenerate.py`, `requirements.txt`), and pre-generated 8 kHz mono 16-bit PCM WAV files (`greetings/*.wav`)
+- `response_module/` — Offline Vosk STT wrapper (`stt.py`), keyword intent detector (`intent.py`), conversation router (`response.py`), and pre-generated 8 kHz mono WAV prompts (`prompts/*.wav`)
 - `caller-sim/` — SIPp XML call scenarios (`call_csv.xml`, `callers.csv`, `call_9*.xml`, `call_hello.xml`, `call_1001.xml`) and local loopback logs
 
 ## Test Caller Mapping
@@ -72,10 +76,11 @@ sudo ./scripts/setup_ivr.sh --carrier-ip <CARRIER_IP> --caller-ip <CALLER_IP>
 *(You can also run `sudo ./scripts/setup_ivr.sh` with no flags and enter the IPs interactively.)*
 
 ### What It Installs & Configures (Manual Reference)
-1. Installs `asterisk`, `python3`, `python3-venv`, and `ffmpeg`.
-2. Copies `agi_module/caller_lookup.py` and `greeting_module/` to `/var/lib/asterisk/agi-bin/`, sets `chmod 755` on `caller_lookup.py`, and sets ownership to `asterisk:asterisk`.
-3. Replaces `<CARRIER_IP>,<CALLER_IP>` in `ivr_asterisk/pjsip.conf` and copies `ivr_asterisk/pjsip.conf` and `ivr_asterisk/extensions.conf` to `/etc/asterisk/`.
-4. Opens UDP `5060` and `10000:20000` if `ufw` is active, then restarts `asterisk`.
+1. Installs `asterisk`, `python3`, `python3-venv`, `ffmpeg`, `curl`, and `unzip`.
+2. Creates `/var/lib/asterisk/agi-bin/venv` with `vosk` installed and downloads `vosk-model-small-en-in-0.4` into `/var/lib/asterisk/agi-bin/vosk-model`.
+3. Copies `agi_module/caller_lookup.py`, `agi_module/ivr_conversation.py`, `greeting_module/`, and `response_module/` to `/var/lib/asterisk/agi-bin/`, sets `chmod 755` on the AGI scripts, and sets ownership to `asterisk:asterisk`.
+4. Replaces `<CARRIER_IP>,<CALLER_IP>` in `ivr_asterisk/pjsip.conf` and copies `ivr_asterisk/pjsip.conf` and `ivr_asterisk/extensions.conf` to `/etc/asterisk/`.
+5. Opens UDP `5060` and `10000:20000` if `ufw` is active, then restarts `asterisk`.
 
 ### Optional: Regenerate Greeting WAVs After Editing `users.csv`
 Pre-generated WAV files are already committed in `greeting_module/greetings/`. If you add or edit rows in `greeting_module/users.csv` (`phone,name`):
@@ -132,7 +137,12 @@ Linphone is installed via the official AppImage from the web (not `apt`):
    - **Password:** any text (e.g., `1234` — no password is enforced on the carrier test accounts)
 4. Verify the account status turns **green / Connected**.
 5. Under **Preferences -> Audio -> Codecs**, ensure **`PCMU`** (`ulaw`) is enabled.
-6. Dial **`1001`** (or `sip:1001@<CARRIER_IP>`) and listen for `"Hello Priya"` (or the matching customer/unknown greeting).
+6. Dial **`1001`** (or `sip:1001@<CARRIER_IP>`):
+   - You'll hear `"Hello Priya"` (or matching greeting), then `"You've reached customer care service, how can I help you?"`, followed by a **beep**.
+   - Speak after the beep:
+     - Say `"I want to book an appointment"` -> hears `"Sure, I can book an appointment. What day would you like to come in?"`
+     - Say `"I want to buy stock"` -> hears `"Sure, I can help you buy stock. Which stock would you like to buy?"`
+     - Say something unclear -> hears `"Sorry, I did not catch that. Please say it again."` (retries up to 2 times, then `goodbye_fallback.wav`).
 
 ### Option B: SIPp Automated Call Simulation
 Run from inside `caller-sim/`:
@@ -158,7 +168,7 @@ Open the Asterisk console on both servers (`sudo asterisk -rvvv`) while placing 
 - **Carrier Asterisk (VM 2)** prints:
   `Carrier: 9876543210 dialled 1001` -> `Dial("PJSIP/1001@ivr-trunk,30")`
 - **IVR Asterisk (VM 3)** prints:
-  `Incoming call from 9876543210` -> `AGI: found Priya` -> `Playing '/var/lib/asterisk/agi-bin/greeting_module/greetings/9876543210'` (or `AGI: unknown caller 9111111111` -> `unknown`).
+  `Incoming call from 9876543210` -> `AGI: found Priya` -> `AGI: heard 'i want to book an appointment' -> intent=appointment play=appointment_intro`.
 
 ### Common Issues
 - **Linphone says `"no AOR"` or fails registration:** Check `sudo asterisk -rx "pjsip show endpoints"` on VM 2. Ensure `endpoint_identifier_order=username,ip,anonymous` is loaded under `[global]` and your Linphone **Username** matches one of `9876543210`, `9123456780`, `9000000001`, or `9111111111`.
