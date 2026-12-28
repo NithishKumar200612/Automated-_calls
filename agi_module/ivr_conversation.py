@@ -11,12 +11,13 @@ RESPONSE_DIR = os.path.join(AGI_DIR, "response_module")
 GREETINGS = os.path.join(GREETING_DIR, "greetings")
 PROMPTS = os.path.join(RESPONSE_DIR, "prompts")
 
+sys.path.insert(0, AGI_DIR)
 sys.path.insert(0, GREETING_DIR)
 sys.path.insert(0, RESPONSE_DIR)
 
 from lookup import get_user, normalize
 from response import handle_turn
-from stt import transcribe
+from speech_to_text import transcribe
 from tts_live import make_dynamic_wav
 
 

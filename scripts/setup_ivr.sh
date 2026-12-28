@@ -85,15 +85,17 @@ if [[ ! -d "${AGI_BIN}/vosk-model/am" ]]; then
   mv "${TMP_DIR}/${VOSK_MODEL_DIR_NAME}" "${AGI_BIN}/vosk-model"
 fi
 
-echo "[4/6] Deploying AGI scripts, greeting_module, and response_module..."
+echo "[4/6] Deploying AGI scripts, speech_to_text.py, greeting_module, and response_module..."
 cp "${REPO_ROOT}/agi_module/caller_lookup.py" "${AGI_BIN}/caller_lookup.py"
 cp "${REPO_ROOT}/agi_module/ivr_conversation.py" "${AGI_BIN}/ivr_conversation.py"
+cp "${REPO_ROOT}/ivr_asterisk/speech_to_text.py" "${AGI_BIN}/speech_to_text.py"
 mkdir -p "${AGI_BIN}/greeting_module/greetings" "${AGI_BIN}/response_module"
 cp "${REPO_ROOT}/greeting_module/"*.py "${REPO_ROOT}/greeting_module/requirements.txt" "${AGI_BIN}/greeting_module/"
 cp -n "${REPO_ROOT}/greeting_module/users.csv" "${AGI_BIN}/greeting_module/users.csv" || true
 cp -rn "${REPO_ROOT}/greeting_module/greetings/"* "${AGI_BIN}/greeting_module/greetings/" || true
 cp -r "${REPO_ROOT}/response_module/"* "${AGI_BIN}/response_module/"
-chmod 755 "${AGI_BIN}/caller_lookup.py" "${AGI_BIN}/ivr_conversation.py"
+rm -f "${AGI_BIN}/response_module/stt.py"
+chmod 755 "${AGI_BIN}/caller_lookup.py" "${AGI_BIN}/ivr_conversation.py" "${AGI_BIN}/speech_to_text.py"
 chown -R asterisk:asterisk "${AGI_BIN}"
 
 echo "[5/6] Writing /etc/asterisk/pjsip.conf and extensions.conf..."
