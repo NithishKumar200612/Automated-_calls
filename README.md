@@ -30,7 +30,7 @@ IVR Conversation Flow (inside AGI)
 
 - `scripts/` — One-shot Ubuntu setup scripts (`setup_ivr.sh`, `setup_carrier.sh`, `setup_caller.sh`)
 - `carrier_asterisk/` — Carrier Asterisk #1 config templates (`pjsip.conf`, `extensions.conf`)
-- `ivr_asterisk/` — IVR Asterisk #2 config templates (`pjsip.conf`, `extensions.conf`)
+- `ivr_asterisk/` — IVR Asterisk #2 config templates (`pjsip.conf`, `extensions.conf`) and standalone Vosk CLI reference (`speech_to_text.py`)
 - `agi_module/` — Asterisk AGI scripts (`ivr_conversation.py` full flow, `caller_lookup.py` greeting-only)
 - `greeting_module/` — Customer CSV (`users.csv`), phone lookup (`lookup.py`), TTS generator (`tts.py`, `greet.py`, `pregenerate.py`, `requirements.txt`), and pre-generated 8 kHz mono 16-bit PCM WAV files (`greetings/*.wav`)
 - `response_module/` — Offline Vosk STT (`stt.py`), keyword intent detector (`intent.py`), spoken-number & stock parsers (`parsers.py`), SQLite + CSV order storage (`storage.py`), live confirmation TTS (`tts_live.py`), state machine (`response.py`), and pre-generated 8 kHz mono WAV prompts (`prompts/*.wav`)
@@ -76,14 +76,16 @@ Run inside the cloned repo on VM 3:
 chmod +x scripts/*.sh
 sudo ./scripts/setup_ivr.sh --carrier-ip <CARRIER_IP> --caller-ip <CALLER_IP>
 ```
-*(You can also run `sudo ./scripts/setup_ivr.sh` with no flags and enter the IPs interactively.)*
+*(You can also run `sudo ./scripts/setup_ivr.sh` with no flags and enter the IPs interactively. To update an already-configured IVR machine, run `git pull origin main && sudo ./scripts/setup_ivr.sh`—existing `ivr.db` and `stock_orders.csv` are preserved.)*
 
 ### What It Installs & Configures (Manual Reference)
 1. Installs `asterisk`, `python3`, `python3-venv`, `ffmpeg`, `curl`, and `unzip`.
-2. Creates `/var/lib/asterisk/agi-bin/venv` with `vosk` installed and downloads `vosk-model-small-en-in-0.4` into `/var/lib/asterisk/agi-bin/vosk-model`.
+2. Creates `/var/lib/asterisk/agi-bin/venv` with `vosk` and `gTTS` installed and downloads `vosk-model-small-en-in-0.4` into `/var/lib/asterisk/agi-bin/vosk-model`.
 3. Copies `agi_module/caller_lookup.py`, `agi_module/ivr_conversation.py`, `greeting_module/`, and `response_module/` to `/var/lib/asterisk/agi-bin/`, sets `chmod 755` on the AGI scripts, and sets ownership to `asterisk:asterisk`.
 4. Replaces `<CARRIER_IP>,<CALLER_IP>` in `ivr_asterisk/pjsip.conf` and copies `ivr_asterisk/pjsip.conf` and `ivr_asterisk/extensions.conf` to `/etc/asterisk/`.
 5. Opens UDP `5060` and `10000:20000` if `ufw` is active, then restarts `asterisk`.
+
+*(To swap Vosk for another STT model such as Sarvaani/Sarvam, only `transcribe(wav_path)` inside `response_module/stt.py` needs to change.)*
 
 ### Optional: Regenerate Greeting WAVs After Editing `users.csv`
 Pre-generated WAV files are already committed in `greeting_module/greetings/`. If you add or edit rows in `greeting_module/users.csv` (`phone,name`):
