@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# One-shot setup for the IVR Asterisk + AGI + Greeting Module VM.
+# One-shot setup for the IVR Asterisk + AGI + Greeting + Vosk STT + Response VM.
 # Usage:
 #   sudo ./scripts/setup_ivr.sh [--carrier-ip <IP>] [--caller-ip <IP>]
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+
+VOSK_MODEL_URL="https://alphacephei.com/vosk/models/vosk-model-small-en-in-0.4.zip"
+VOSK_MODEL_DIR_NAME="vosk-model-small-en-in-0.4"
+AGI_BIN="/var/lib/asterisk/agi-bin"
 
 CARRIER_IP=""
 CALLER_IP=""
@@ -59,20 +63,39 @@ if [[ -n "${CALLER_IP}" ]]; then
   MATCH_IPS="${CARRIER_IP},${CALLER_IP}"
 fi
 
-echo "[1/5] Installing Asterisk, Python, and ffmpeg..."
+echo "[1/6] Installing Asterisk, Python, ffmpeg, curl, and unzip..."
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y asterisk python3 python3-venv ffmpeg
+apt-get install -y asterisk python3 python3-venv ffmpeg curl unzip
 
-echo "[2/5] Deploying AGI script and greeting_module to /var/lib/asterisk/agi-bin/..."
-mkdir -p /var/lib/asterisk/agi-bin
-cp "${REPO_ROOT}/agi_module/caller_lookup.py" /var/lib/asterisk/agi-bin/caller_lookup.py
-rm -rf /var/lib/asterisk/agi-bin/greeting_module
-cp -r "${REPO_ROOT}/greeting_module" /var/lib/asterisk/agi-bin/greeting_module
-chmod 755 /var/lib/asterisk/agi-bin/caller_lookup.py
-chown -R asterisk:asterisk /var/lib/asterisk/agi-bin
+echo "[2/6] Setting up Python venv with Vosk STT in ${AGI_BIN}/venv..."
+mkdir -p "${AGI_BIN}"
+if [[ ! -x "${AGI_BIN}/venv/bin/python3" ]]; then
+  python3 -m venv "${AGI_BIN}/venv"
+fi
+"${AGI_BIN}/venv/bin/pip" install --no-cache-dir -q --upgrade pip vosk gTTS
 
-echo "[3/5] Writing /etc/asterisk/pjsip.conf and extensions.conf..."
+echo "[3/6] Installing Vosk Indian-English model (${VOSK_MODEL_DIR_NAME})..."
+if [[ ! -d "${AGI_BIN}/vosk-model/am" ]]; then
+  TMP_DIR="$(mktemp -d)"
+  trap 'rm -rf "${TMP_DIR}"' EXIT
+  curl -fsSL "${VOSK_MODEL_URL}" -o "${TMP_DIR}/vosk.zip"
+  unzip -q "${TMP_DIR}/vosk.zip" -d "${TMP_DIR}"
+  rm -rf "${AGI_BIN}/vosk-model"
+  mv "${TMP_DIR}/${VOSK_MODEL_DIR_NAME}" "${AGI_BIN}/vosk-model"
+fi
+
+echo "[4/6] Deploying AGI scripts, greeting_module, and response_module..."
+cp "${REPO_ROOT}/agi_module/caller_lookup.py" "${AGI_BIN}/caller_lookup.py"
+cp "${REPO_ROOT}/agi_module/ivr_conversation.py" "${AGI_BIN}/ivr_conversation.py"
+rm -rf "${AGI_BIN}/greeting_module"
+cp -r "${REPO_ROOT}/greeting_module" "${AGI_BIN}/greeting_module"
+mkdir -p "${AGI_BIN}/response_module"
+cp -r "${REPO_ROOT}/response_module/"* "${AGI_BIN}/response_module/"
+chmod 755 "${AGI_BIN}/caller_lookup.py" "${AGI_BIN}/ivr_conversation.py"
+chown -R asterisk:asterisk "${AGI_BIN}"
+
+echo "[5/6] Writing /etc/asterisk/pjsip.conf and extensions.conf..."
 [[ -f /etc/asterisk/pjsip.conf && ! -f /etc/asterisk/pjsip.conf.orig ]] && cp /etc/asterisk/pjsip.conf /etc/asterisk/pjsip.conf.orig
 [[ -f /etc/asterisk/extensions.conf && ! -f /etc/asterisk/extensions.conf.orig ]] && cp /etc/asterisk/extensions.conf /etc/asterisk/extensions.conf.orig
 
@@ -81,13 +104,12 @@ sed "s|<CARRIER_IP>,<CALLER_IP>|${MATCH_IPS}|g" \
 cp "${REPO_ROOT}/ivr_asterisk/extensions.conf" /etc/asterisk/extensions.conf
 chown asterisk:asterisk /etc/asterisk/pjsip.conf /etc/asterisk/extensions.conf
 
-echo "[4/5] Checking firewall (ufw)..."
+echo "[6/6] Checking firewall (ufw), restarting Asterisk, and verifying..."
 if command -v ufw >/dev/null 2>&1 && ufw status | grep -q "Status: active"; then
   ufw allow 5060/udp
   ufw allow 10000:20000/udp
 fi
 
-echo "[5/5] Restarting Asterisk and verifying..."
 systemctl enable asterisk >/dev/null 2>&1 || true
 systemctl restart asterisk
 sleep 2
