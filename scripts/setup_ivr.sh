@@ -91,8 +91,11 @@ cp "${REPO_ROOT}/agi_module/ivr_conversation.py" "${AGI_BIN}/ivr_conversation.py
 cp "${REPO_ROOT}/ivr_asterisk/speech_to_text.py" "${AGI_BIN}/speech_to_text.py"
 mkdir -p "${AGI_BIN}/greeting_module/greetings" "${AGI_BIN}/response_module"
 cp "${REPO_ROOT}/greeting_module/"*.py "${REPO_ROOT}/greeting_module/requirements.txt" "${AGI_BIN}/greeting_module/"
-cp -n "${REPO_ROOT}/greeting_module/users.csv" "${AGI_BIN}/greeting_module/users.csv" || true
-cp -rn "${REPO_ROOT}/greeting_module/greetings/"* "${AGI_BIN}/greeting_module/greetings/" || true
+[[ -f "${AGI_BIN}/greeting_module/users.csv" ]] || cp "${REPO_ROOT}/greeting_module/users.csv" "${AGI_BIN}/greeting_module/users.csv"
+for wav in "${REPO_ROOT}/greeting_module/greetings/"*.wav; do
+  base="$(basename "${wav}")"
+  [[ -f "${AGI_BIN}/greeting_module/greetings/${base}" ]] || cp "${wav}" "${AGI_BIN}/greeting_module/greetings/${base}"
+done
 cp -r "${REPO_ROOT}/response_module/"* "${AGI_BIN}/response_module/"
 rm -f "${AGI_BIN}/response_module/stt.py"
 chmod 755 "${AGI_BIN}/caller_lookup.py" "${AGI_BIN}/ivr_conversation.py" "${AGI_BIN}/speech_to_text.py"
