@@ -88,9 +88,10 @@ fi
 echo "[4/6] Deploying AGI scripts, greeting_module, and response_module..."
 cp "${REPO_ROOT}/agi_module/caller_lookup.py" "${AGI_BIN}/caller_lookup.py"
 cp "${REPO_ROOT}/agi_module/ivr_conversation.py" "${AGI_BIN}/ivr_conversation.py"
-rm -rf "${AGI_BIN}/greeting_module"
-cp -r "${REPO_ROOT}/greeting_module" "${AGI_BIN}/greeting_module"
-mkdir -p "${AGI_BIN}/response_module"
+mkdir -p "${AGI_BIN}/greeting_module/greetings" "${AGI_BIN}/response_module"
+cp "${REPO_ROOT}/greeting_module/"*.py "${REPO_ROOT}/greeting_module/requirements.txt" "${AGI_BIN}/greeting_module/"
+cp -n "${REPO_ROOT}/greeting_module/users.csv" "${AGI_BIN}/greeting_module/users.csv" || true
+cp -rn "${REPO_ROOT}/greeting_module/greetings/"* "${AGI_BIN}/greeting_module/greetings/" || true
 cp -r "${REPO_ROOT}/response_module/"* "${AGI_BIN}/response_module/"
 chmod 755 "${AGI_BIN}/caller_lookup.py" "${AGI_BIN}/ivr_conversation.py"
 chown -R asterisk:asterisk "${AGI_BIN}"

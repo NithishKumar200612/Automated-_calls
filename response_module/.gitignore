@@ -1,4 +1,6 @@
 __pycache__/
 ivr.db
 stock_orders.csv
+appointments.csv
+issues.csv
 *.mp3

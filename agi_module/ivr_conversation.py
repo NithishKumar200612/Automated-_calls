@@ -1,5 +1,5 @@
 #!/var/lib/asterisk/agi-bin/venv/bin/python3
-"""Asterisk AGI: greet caller, welcome prompt, Vosk STT, multi-turn stock/appointment flow."""
+"""Asterisk AGI: greet/register caller, Vosk STT, stock purchase, appointment, and issue flows."""
 import array
 import os
 import sys
@@ -64,26 +64,25 @@ def main():
     env = read_agi_env()
     caller_id = env.get("agi_callerid", "unknown")
 
-    # 1. Personalized greeting from greeting_module
+    # 1. Personalized greeting or new-caller registration offer
     user = get_user(caller_id)
-    caller_name = user["name"] if user else "Unknown"
-    greeting_audio = os.path.join(GREETINGS, "unknown")
     if user:
+        caller_name = user["name"]
         candidate = os.path.join(GREETINGS, normalize(user["phone"]))
-        if os.path.exists(candidate + ".wav"):
-            greeting_audio = candidate
+        greeting_audio = candidate if os.path.exists(candidate + ".wav") else os.path.join(GREETINGS, "unknown")
         agi_command(f'VERBOSE "AGI: found {caller_name}" 1')
         agi_command(f'SET VARIABLE CALLER_NAME "{caller_name}"')
+        play_prompt(greeting_audio)
+        play_prompt(os.path.join(PROMPTS, "welcome"))
+        state = {"step": "main_menu", "attempt": 0}
     else:
+        caller_name = "Unknown"
         agi_command(f'VERBOSE "AGI: unknown caller {caller_id}" 1')
+        play_prompt(os.path.join(GREETINGS, "unknown"))
+        play_prompt(os.path.join(PROMPTS, "ask_register"))
+        state = {"step": "register_ask", "attempt": 0}
 
-    play_prompt(greeting_audio)
-
-    # 2. Welcome prompt before recording user speech
-    play_prompt(os.path.join(PROMPTS, "welcome"))
-
-    # 3. Record -> Vosk STT -> Multi-turn Response Loop
-    state = {"step": "main_menu", "attempt": 0}
+    # 2. Record -> Vosk STT -> Multi-turn Response Loop
     turn = 0
     while True:
         rec_base = f"/tmp/ivr_last_{turn}"
@@ -99,6 +98,9 @@ def main():
         text = transcribe(rec_wav)
         res = handle_turn(text, caller_id=caller_id, caller_name=caller_name, state=state)
         state = res.state
+        if res.registered_name:
+            caller_name = res.registered_name
+            agi_command(f'SET VARIABLE CALLER_NAME "{caller_name}"')
 
         safe_text = text.replace('"', "'")
         agi_command(
@@ -116,7 +118,13 @@ def main():
                 if os.path.exists(dyn_wav):
                     os.remove(dyn_wav)
 
-        prompts_to_play = res.prompts if (played_tts or not res.fallback_prompts) else res.fallback_prompts
+        if played_tts:
+            prompts_to_play = res.prompts
+        elif res.fallback_prompts:
+            prompts_to_play = res.fallback_prompts
+        else:
+            prompts_to_play = res.prompts
+
         for prompt_id in prompts_to_play:
             play_prompt(os.path.join(PROMPTS, prompt_id))
 

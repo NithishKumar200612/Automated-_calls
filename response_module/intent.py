@@ -1,4 +1,4 @@
-"""Keyword-based intent detection for appointment and stock purchase scenarios."""
+"""Keyword-based intent detection for appointment, stock purchase, and issue reporting."""
 import re
 
 INTENTS = {
@@ -9,6 +9,11 @@ INTENTS = {
     "stock_purchase": [
         "stock", "stocks", "share", "shares", "buy", "purchase",
         "invest", "investing", "equity", "trade",
+    ],
+    "issue": [
+        "issue", "issues", "problem", "problems", "trouble",
+        "complaint", "complain", "broken", "damaged", "error",
+        "bug", "fault", "not working", "report", "support",
     ],
     "goodbye": [
         "bye", "goodbye", "no thanks", "nothing else",
@@ -26,4 +31,3 @@ def detect_intent(text):
     }
     best = max(scores, key=scores.get)
     return best if scores[best] > 0 else None
-
