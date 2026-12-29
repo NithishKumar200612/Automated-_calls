@@ -31,7 +31,7 @@ IVR Conversation Flow (inside AGI)
 
 - `scripts/` — One-shot Ubuntu setup scripts (`setup_ivr.sh`, `setup_carrier.sh`, `setup_caller.sh`)
 - `carrier_asterisk/` — Carrier Asterisk #1 config templates (`pjsip.conf`, `extensions.conf`)
-- `ivr_asterisk/` — IVR Asterisk #2 config templates (`pjsip.conf`, `extensions.conf`) and pluggable STT module (`speech_to_text.py`, default Vosk; swap engines via `ENGINES` / `STT_ENGINE`)
+- `ivr_asterisk/` — IVR Asterisk #2 config templates (`pjsip.conf`, `extensions.conf`), pluggable STT module (`speech_to_text.py` supporting `vosk`, `sravaani`, or `compare` mode), and SraVaani HTTP server (`server.py`, `requirements-sravaani.txt`)
 - `agi_module/` — Asterisk AGI scripts (`ivr_conversation.py` full flow, `caller_lookup.py` greeting-only)
 - `greeting_module/` — Customer CSV (`users.csv`), phone lookup (`lookup.py`), TTS generator (`tts.py`, `greet.py`, `pregenerate.py`, `requirements.txt`), and pre-generated 8 kHz mono 16-bit PCM WAV files (`greetings/*.wav`)
 - `response_module/` — Keyword intent detector (`intent.py`), spoken-number/name/day/time parsers (`parsers.py`), SQLite + CSV persistence (`storage.py`), live confirmation TTS (`tts_live.py`), state machine (`response.py`), and pre-generated 8 kHz mono WAV prompts (`prompts/*.wav`)
@@ -77,16 +77,19 @@ Run inside the cloned repo on VM 3:
 chmod +x scripts/*.sh
 sudo ./scripts/setup_ivr.sh --carrier-ip <CARRIER_IP> --caller-ip <CALLER_IP>
 ```
-*(You can also run `sudo ./scripts/setup_ivr.sh` with no flags and enter the IPs interactively. To update an already-configured IVR machine, run `git pull origin main && sudo ./scripts/setup_ivr.sh`—existing `ivr.db` and `stock_orders.csv` are preserved.)*
+- **With SraVaani alongside Vosk (`compare` mode):** Pass `--with-sravaani` (plus `--hf-token <HF_TOKEN>` after accepting `ARTPARK-IISc/SraVaani-1.5` on Hugging Face), or answer `y` when prompted.
+- **Vosk-only (lighter VM):** Pass `--no-sravaani` or press Enter at the SraVaani prompt.
+- *(To update an already-configured IVR machine, run `git pull origin main && sudo ./scripts/setup_ivr.sh`—existing `users.csv`, `greetings/`, `ivr.db`, and CSV logs are preserved.)*
 
 ### What It Installs & Configures (Manual Reference)
 1. Installs `asterisk`, `python3`, `python3-venv`, `ffmpeg`, `curl`, and `unzip`.
 2. Creates `/var/lib/asterisk/agi-bin/venv` with `vosk` and `gTTS` installed and downloads `vosk-model-small-en-in-0.4` into `/var/lib/asterisk/agi-bin/vosk-model`.
-3. Copies `agi_module/caller_lookup.py`, `agi_module/ivr_conversation.py`, `ivr_asterisk/speech_to_text.py`, `greeting_module/`, and `response_module/` to `/var/lib/asterisk/agi-bin/`, sets `chmod 755` on the scripts, and sets ownership to `asterisk:asterisk`.
-4. Replaces `<CARRIER_IP>,<CALLER_IP>` in `ivr_asterisk/pjsip.conf` and copies `ivr_asterisk/pjsip.conf` and `ivr_asterisk/extensions.conf` to `/etc/asterisk/`.
-5. Opens UDP `5060` and `10000:20000` if `ufw` is active, then restarts `asterisk`.
+3. Copies `agi_module/*.py`, `ivr_asterisk/speech_to_text.py`, `ivr_asterisk/server.py`, `ivr_asterisk/requirements-sravaani.txt`, `greeting_module/`, and `response_module/` to `/var/lib/asterisk/agi-bin/`, sets `chmod 755` on the scripts, and sets ownership to `asterisk:asterisk`.
+4. *(If SraVaani is enabled)* Creates `/var/lib/asterisk/agi-bin/sravaani-venv`, installs `requirements-sravaani.txt`, stores `HF_TOKEN` in `/etc/default/sravaani`, and starts `sravaani.service` on `127.0.0.1:5005`.
+5. Replaces `<CARRIER_IP>,<CALLER_IP>` in `ivr_asterisk/pjsip.conf` and copies `ivr_asterisk/pjsip.conf` and `ivr_asterisk/extensions.conf` to `/etc/asterisk/`.
+6. Opens UDP `5060` and `10000:20000` if `ufw` is active, then restarts `asterisk`.
 
-*(To test or swap STT models such as Sarvaani/Sarvam/Whisper, edit `ENGINES` in `ivr_asterisk/speech_to_text.py` and test standalone on any WAV: `/var/lib/asterisk/agi-bin/venv/bin/python3 /var/lib/asterisk/agi-bin/speech_to_text.py /tmp/ivr_last_0.wav`.)*
+*(Default `STT_ENGINE` in `speech_to_text.py` is `compare`—Vosk drives the call and SraVaani is logged in parallel to `/var/log/asterisk/stt_compare.log`. Test standalone on any WAV: `/var/lib/asterisk/agi-bin/venv/bin/python3 /var/lib/asterisk/agi-bin/speech_to_text.py /tmp/ivr_last_0.wav`.)*
 
 ### Optional: Regenerate Greeting WAVs After Editing `users.csv`
 Pre-generated WAV files are already committed in `greeting_module/greetings/`. If you add or edit rows in `greeting_module/users.csv` (`phone,name`):
@@ -186,6 +189,11 @@ Open the Asterisk console on both servers (`sudo asterisk -rvvv`) while placing 
   `Carrier: 9876543210 dialled 1001` -> `Dial("PJSIP/1001@ivr-trunk,30")`
 - **IVR Asterisk (VM 3)** prints:
   `Incoming call from 9876543210` -> `AGI: found Priya` -> `AGI: turn=0 ... heard='i want to buy stock' -> next_step=stock_name ...`.
+- **Inspect Vosk vs. SraVaani comparison log and SraVaani server status on VM 3:**
+  ```bash
+  cat /var/log/asterisk/stt_compare.log
+  sudo journalctl -u sravaani -n 30
+  ```
 - **Inspect saved orders, appointments, issues, and registered users on VM 3:**
   ```bash
   cat /var/lib/asterisk/agi-bin/response_module/stock_orders.csv

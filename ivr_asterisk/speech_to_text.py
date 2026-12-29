@@ -1,23 +1,22 @@
 #!/var/lib/asterisk/agi-bin/venv/bin/python3
 """Speech-to-Text for the IVR: Vosk, SraVaani, or both for comparison."""
+from contextlib import contextmanager
 import json
 import os
-import signal
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import urllib.request
 import wave
 
-# compare = IVR uses Vosk, SraVaani is logged too | vosk | sravaani
+# compare = IVR uses Vosk and logs SraVaani alongside | vosk | sravaani
 DEFAULT_ENGINE = os.environ.get("STT_ENGINE", "compare")
 DEFAULT_MODEL_PATH = os.environ.get(
     "VOSK_MODEL_PATH", "/var/lib/asterisk/agi-bin/vosk-model"
 )
 DEFAULT_AUDIO = "/var/spool/asterisk/monitor/test-recording.wav"
-SRAVAANI_URL = "http://127.0.0.1:5005"
+SRAVAANI_URL = os.environ.get("SRAVAANI_URL", "http://127.0.0.1:5005")
 COMPARE_LOG = "/var/log/asterisk/stt_compare.log"
 _MODEL_CACHE = {}
 
@@ -31,6 +30,33 @@ def _get_vosk_model(model_path):
             raise FileNotFoundError(f"Vosk model directory not found: {model_path}")
         _MODEL_CACHE[model_path] = Model(model_path)
     return _MODEL_CACHE[model_path]
+
+
+@contextmanager
+def _ensure_16k_wav(wav_path):
+    """Yield path to a 16 kHz mono 16-bit PCM WAV (resampling via ffmpeg if needed)."""
+    with wave.open(wav_path, "rb") as wf:
+        needs_convert = (
+            wf.getnchannels() != 1
+            or wf.getsampwidth() != 2
+            or wf.getframerate() != 16000
+        )
+    if not needs_convert:
+        yield wav_path
+        return
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        converted = os.path.join(tmpdir, "asterisk-stt.wav")
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-i", wav_path,
+                "-ac", "1", "-ar", "16000", "-sample_fmt", "s16",
+                converted,
+            ],
+            check=True,
+            capture_output=True,
+        )
+        yield converted
 
 
 def _recognize_vosk_wav(wav_path, model):
@@ -51,24 +77,8 @@ def _recognize_vosk_wav(wav_path, model):
 
 def _transcribe_vosk(wav_path, model_path=None):
     model = _get_vosk_model(model_path or DEFAULT_MODEL_PATH)
-    with wave.open(wav_path, "rb") as wf:
-        needs_convert = (
-            wf.getnchannels() != 1
-            or wf.getsampwidth() != 2
-            or wf.getframerate() != 16000
-        )
-    if not needs_convert:
-        return _recognize_vosk_wav(wav_path, model)
-
-    with tempfile.TemporaryDirectory() as tmpdir:
-        converted = os.path.join(tmpdir, "asterisk-stt.wav")
-        subprocess.run(
-            ["ffmpeg", "-y", "-i", wav_path, "-ac", "1", "-ar", "16000",
-             "-sample_fmt", "s16", converted],
-            check=True,
-            capture_output=True,
-        )
-        return _recognize_vosk_wav(converted, model)
+    with _ensure_16k_wav(wav_path) as pcm16k:
+        return _recognize_vosk_wav(pcm16k, model)
 
 
 def _ask_sravaani(audio):
@@ -77,29 +87,13 @@ def _ask_sravaani(audio):
         return r.read().decode("utf-8").lower().strip(" .,?!।")
 
 
-def _transcribe_sravaani(wav_path):
-    with open(wav_path, "rb") as f:
-        audio = f.read()
+def _transcribe_sravaani(wav_path, model_path=None):
     try:
-        return _ask_sravaani(audio)
+        with _ensure_16k_wav(wav_path) as pcm16k:
+            with open(pcm16k, "rb") as f:
+                return _ask_sravaani(f.read())
     except Exception:
-        return _transcribe_vosk(wav_path)  # fall back if the server fails
-
-
-def _log_comparison(audio, vosk_text):
-    start = time.time()
-    try:
-        sv_text = _ask_sravaani(audio)
-    except Exception as e:
-        sv_text = f"ERROR: {e}"
-    try:
-        with open(COMPARE_LOG, "a", encoding="utf-8") as log:
-            log.write(
-                f"{time.ctime()} | vosk: {vosk_text} | sravaani: {sv_text}"
-                f" | sravaani_seconds: {time.time() - start:.1f}\n"
-            )
-    except OSError as e:
-        print(f"Could not write compare log: {e}", file=sys.stderr)
+        return _transcribe_vosk(wav_path, model_path=model_path)
 
 
 def _cli(message):
@@ -113,21 +107,24 @@ def _cli(message):
 
 
 def _transcribe_compare(wav_path, model_path=None):
-    with open(wav_path, "rb") as f:
-        audio = f.read()
-    text = _transcribe_vosk(wav_path, model_path)
-    _cli(f"Recognised speech VOSK    : {text}")
-    start = time.time()
-    try:
-        sv_text = _ask_sravaani(audio)
-    except Exception as e:
-        sv_text = f"ERROR: {e}"
+    with _ensure_16k_wav(wav_path) as pcm16k:
+        vosk_model = _get_vosk_model(model_path or DEFAULT_MODEL_PATH)
+        text = _recognize_vosk_wav(pcm16k, vosk_model)
+        _cli(f"Recognised speech VOSK    : {text}")
+        start = time.time()
+        try:
+            with open(pcm16k, "rb") as f:
+                sv_text = _ask_sravaani(f.read())
+        except Exception as e:
+            sv_text = f"ERROR: {e}"
     seconds = time.time() - start
     _cli(f"Recognised speech SRAVAANI: {sv_text} ({seconds:.1f}s)")
     try:
         with open(COMPARE_LOG, "a", encoding="utf-8") as log:
-            log.write(f"{time.ctime()} | vosk: {text} | sravaani: {sv_text}"
-                      f" | sravaani_seconds: {seconds:.1f}\n")
+            log.write(
+                f"{time.ctime()} | vosk: {text} | sravaani: {sv_text}"
+                f" | sravaani_seconds: {seconds:.1f}\n"
+            )
     except OSError as e:
         print(f"Could not write compare log: {e}", file=sys.stderr)
     return text
@@ -147,8 +144,6 @@ def transcribe(wav_path, engine=None, model_path=None):
     selected = (engine or DEFAULT_ENGINE).lower()
     if selected not in ENGINES:
         raise ValueError(f"Unknown STT engine '{selected}'. Available: {list(ENGINES)}")
-    if selected == "sravaani":
-        return _transcribe_sravaani(wav_path)
     return ENGINES[selected](wav_path, model_path=model_path)
 
 
